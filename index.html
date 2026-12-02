@@ -1,1 +1,183 @@
+ <!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>STAY AI – MushRoom Hotel</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#F6F4ED;color:#252525;font:16px system-ui}
+main{max-width:760px;margin:auto;padding:24px}
+header{background:#173F35;color:white;padding:28px;border-radius:16px}
+h1{margin:0;font-size:36px}
+h2{color:#173F35}
+button,input,select{font:inherit;padding:12px;border-radius:9px;border:1px solid #ccc}
+button{background:#173F35;color:white;cursor:pointer}
+button:disabled{opacity:.5}
+nav{display:flex;gap:8px;flex-wrap:wrap;margin:20px 0}
+section{background:white;padding:20px;border-radius:16px;margin:12px 0;box-shadow:0 8px 30px #173f3510}
+input{width:100%;margin:6px 0 12px}
+small{display:block;margin:10px 0;color:#666}
+.item{border-top:1px solid #ddd;padding:12px 0}
+p{line-height:1.5}
+#chat p{background:#F6F4ED;padding:12px;border-radius:12px}
+#chat p:nth-child(even){background:#e0ece4}
+</style>
+</head>
+<body>
+<main>
+<header>
+<h1>STAY AI</h1>
+<p>MushRoom Hotel</p>
+<p>Your stay. Made simple.</p>
+</header>
+<small>Prototyp 0.2 · Gemini AI · Dane demonstracyjne</small>
+<nav>
+<button onclick="show('home')">Start</button>
+<button onclick="show('guest')">Asystent gościa</button>
+<button onclick="show('staff')">Panel recepcji</button>
+</nav>
+<section id="home">
+<h2>Witaj w hotelu MushRoom</h2>
+<p>Jak możemy Ci dzisiaj pomóc?</p>
+<button onclick="show('guest')">Porozmawiaj z STAY AI</button>
+<small>Rezerwacje, check-in i check-out – planowane funkcje.</small>
+</section>
+<section id="guest" hidden>
+<h2>AI Concierge</h2>
+<div id="chat" aria-live="polite">
+<p>Witaj! Jestem Twoim asystentem hotelowym. W czym mogę pomóc?</p>
+</div>
+<form id="ask">
+<input id="msg" required placeholder="Wpisz wiadomość...">
+<button>Wyślij</button>
+</form>
+<form id="request" hidden>
+<label>Numer pokoju demonstracyjnego</label>
+<input id="room" required pattern="[0-9]{3}" placeholder="102">
+<button>Potwierdź zgłoszenie</button>
+</form>
+<h3>Status zgłoszeń demonstracyjnych</h3>
+<div id="mine"></div>
+</section>
+<section id="staff" hidden>
+<h2>Panel recepcji</h2>
+<div id="queue"></div>
+</section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let data = [];
+try {
+  data = JSON.parse(localStorage.getItem('mushroom-demo') || '[]');
+} catch {}
+let pending = null;
+let history = [];
+
+function show(id) {
+  ['home','guest','staff'].forEach(x => $(x).hidden = x !== id);
+  render();
+}
+
+function say(t) {
+  const p = document.createElement('p');
+  p.textContent = t;
+  $('chat').append(p);
+}
+
+function save() {
+  try {
+    localStorage.setItem('mushroom-demo', JSON.stringify(data));
+  } catch {}
+  render();
+}
+
+$('ask').onsubmit = async e => {
+  e.preventDefault();
+  const t = $('msg').value.trim();
+  if (!t) return;
+  say('Gość: ' + t);
+  $('msg').value = '';
+  pending = null;
+  $('request').hidden = true;
+  const btn = $('ask').querySelector('button');
+  btn.disabled = true;
+
+  try {
+    const r = await fetch('/api/chat', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({message:t, history})
+    });
+    if (!r.ok) throw Error('API');
+    const d = await r.json();
+    say(d.reply);
+    history.push({user:t, assistant:d.reply});
+    history = history.slice(-6);
+
+    if (d.action === 'request') {
+      pending = {
+        text:d.summary || t,
+        category:d.category
+      };
+      $('room').value = /^[0-9]{3}$/.test(d.room || '') ? d.room : '';
+      $('request').hidden = false;
+    }
+  } catch {
+    say('AI jest chwilowo niedostępne. Spróbuj ponownie lub skontaktuj się z recepcją.');
+  } finally {
+    btn.disabled = false;
+  }
+};
+
+$('request').onsubmit = e => {
+  e.preventDefault();
+  if (!pending) return;
+  data.push({
+    ...pending,
+    room:$('room').value,
+    status:'Nowe',
+    id:Date.now()+Math.random()
+  });
+  pending = null;
+  $('request').hidden = true;
+  say('Zgłoszenie zapisane w panelu demonstracyjnym. Oczekuje na potwierdzenie pracownika.');
+  save();
+};
+
+function render() {
+  for (const target of ['mine','queue']) {
+    const el = $(target);
+    el.replaceChildren();
+    if (!data.length) el.textContent = 'Brak zgłoszeń.';
+
+    data.forEach(d => {
+      const div = document.createElement('div');
+      div.className = 'item';
+      const p = document.createElement('p');
+      p.textContent = 'Pokój ' + d.room + ' · ' + d.category + ' · ' + d.text + ' — ' + d.status;
+      div.append(p);
+
+      if (target === 'queue') {
+        const sel = document.createElement('select');
+        ['Nowe','W realizacji','Zrealizowane'].forEach(s => {
+          const o = document.createElement('option');
+          o.textContent = s;
+          o.selected = s === d.status;
+          sel.append(o);
+        });
+        sel.onchange = () => {
+          d.status = sel.value;
+          save();
+        };
+        div.append(sel);
+      }
+      el.append(div);
+    });
+  }
+}
+render();
+</script>
+</body>
+</html>
 
